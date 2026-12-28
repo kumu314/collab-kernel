@@ -37,7 +37,7 @@ Commands:
   init
   append --kind K --project P --task T --summary "..." [--target X] [--payload JSON]
   register --task T [--project P] [--title ...] [--status done] [--progress 100] --evidence E [--why "..."] [--summary "..."]
-  state | check | rebuild | metrics
+  state | check | rebuild | metrics | export [--out FILE]
   query [--limit N] [--kind K] [--project P] [--task T] [--since N]
   timeline [--limit N]
   tasks [--status S] | task <ref>
@@ -86,6 +86,13 @@ switch (cmd) {
     const r = k.check(); respond(r, r.ok ? 0 : 1); break;
   }
   case 'rebuild': respond(k.rebuild()); break;
+  case 'export': {
+    const rows = k.exportAll();
+    const out = getOpt('out', null);
+    if (out) fs.writeFileSync(out, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    respond({ ok: true, exported: rows.length, out, head: k.head(), chain: k.verifyChain().ok });
+    break;
+  }
   case 'metrics': respond({ ok: true, counters: k.metrics, chain: k.verifyChain(), slo: k.sloStatus(), state: k.state(tenant) }); break;
   case 'query': {
     const r = k.query({ tenant, limit: Number(getOpt('limit', 20)), kind: getOpt('kind', null), project: getOpt('project', null), task: getOpt('task', null), category: getOpt('category', null), since: Number(getOpt('since', 0)), token });

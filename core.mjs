@@ -778,6 +778,19 @@ export class Kernel {
 
   decodePayload(s) { return unpackPayload(s); }
 
+  // E1 rate limit: per-tenant HTTP/MCP request budget per minute (in-memory sliding window).
+  rateAllows(tenant = 'default') {
+    const limit = Number(this.policy.slo?.rateLimitPerMin || 0);
+    if (!limit) return true;
+    const now = Date.now();
+    if (!this._rateState) this._rateState = new Map();
+    let b = this._rateState.get(tenant);
+    if (!b || now - b.start >= 60000) { b = { start: now, count: 0 }; this._rateState.set(tenant, b); }
+    b.count++;
+    if (b.count > limit) { this.metrics.rate_limited = (this.metrics.rate_limited || 0) + 1; return false; }
+    return true;
+  }
+
   sloStatus() {
     const s = this.policy.slo;
     const pct = (arr, p) => { if (!arr.length) return 0; const a = [...arr].sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.ceil(p * a.length) - 1)]; };
@@ -793,9 +806,14 @@ export class Kernel {
     };
   }
 
+  exportAll() {
+    const rows = this.db.prepare('SELECT seq,id,tenant_id,actor,kind,payload,ts,session_id,prev_hash,hash,actor_sig,source,source_seq,source_hash FROM events ORDER BY seq').all();
+    return rows.map((r) => ({ ...r, payload: parseJson(unpackPayload(r.payload), unpackPayload(r.payload)) }));
+  }
+
   serve(port = 4321, opts = {}) {
     const k = this;
-    const send = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(typeof obj === 'string' ? obj : canon(obj)); };
+    const send = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'" }); res.end(typeof obj === 'string' ? obj : canon(obj)); };
     const authOf = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     return new Promise((resolve) => {
       const srv = http.createServer((req, res) => {
@@ -811,28 +829,33 @@ export class Kernel {
             if (url.pathname === '/metrics') return send(res, 200, { counters: k.metrics, slo: k.sloStatus(), events: k.head().seq });
             if (url.pathname === '/state') {
               const tenant = url.searchParams.get('tenant') || 'default';
+              if (!k.rateAllows(tenant)) return send(res, 429, { ok: false, error: 'rate-limited' });
               const g = k.gate({ tenant, operation: 'query', token }); if (!g.allowed) return send(res, 401, { ok: false, error: g.reasons.join(',') });
               return send(res, 200, k.state(tenant));
             }
             if (url.pathname === '/tasks') {
               const tenant = url.searchParams.get('tenant') || 'default';
+              if (!k.rateAllows(tenant)) return send(res, 429, { ok: false, error: 'rate-limited' });
               const g = k.gate({ tenant, operation: 'query', token }); if (!g.allowed) return send(res, 401, { ok: false, error: g.reasons.join(',') });
               return send(res, 200, k.tasks({ status: url.searchParams.get('status') }));
             }
             if (url.pathname === '/events' && req.method === 'GET') {
               const tenant = url.searchParams.get('tenant') || 'default';
+              if (!k.rateAllows(tenant)) return send(res, 429, { ok: false, error: 'rate-limited' });
               const g = k.gate({ tenant, operation: 'query', token }); if (!g.allowed) return send(res, 401, { ok: false, error: g.reasons.join(',') });
               return send(res, 200, k.query({ tenant, limit: Number(url.searchParams.get('limit') || 20), kind: url.searchParams.get('kind') || null, token }));
             }
             if (url.pathname === '/events' && req.method === 'POST') {
               const a = JSON.parse(body || '{}');
               const tenant = a.tenant || url.searchParams.get('tenant') || 'default';
+              if (!k.rateAllows(tenant)) return send(res, 429, { ok: false, error: 'rate-limited' });
               return send(res, 201, k.append({ ...a, tenant, token }));
             }
             if (url.pathname === '/mcp' && req.method === 'POST') {
               const rpc = JSON.parse(body || '{}');
               const args = rpc.params?.arguments || {}; const tool = rpc.params?.name;
               const tenant = args.tenant || 'default';
+              if (!k.rateAllows(tenant)) return send(res, 429, { jsonrpc: '2.0', id: rpc.id, error: { code: -32000, message: 'rate-limited' } });
               const g = k.gate({ tenant, operation: 'mcp:' + tool, token });
               if (!g.allowed) return send(res, 401, { jsonrpc: '2.0', id: rpc.id, error: { code: -32001, message: g.reasons.join(',') } });
               if (rpc.method === 'initialize') return send(res, 200, { jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2024-11-05', serverInfo: { name: 'collab-kernel', version: k.policy.version }, capabilities: { tools: {} } } });
@@ -858,6 +881,6 @@ export class Kernel {
 <header><h1>Collab Kernel · 单内核事件账本</h1><span class="muted" id="ts"></span></header>
 <div class="grid"><div class="card"><div class="k">Events</div><div class="v" id="events">-</div></div><div class="card"><div class="k">Tasks</div><div class="v" id="tasks">-</div></div><div class="card"><div class="k">Facts</div><div class="v" id="facts">-</div></div><div class="card"><div class="k">Chain</div><div class="v" id="chain">-</div></div></div>
 <div class="list"><div class="k" style="margin-bottom:8px">Recent events</div><div id="recent"></div></div>
-<script>const BOOT='${boot}';async function load(){try{const h={headers:{authorization:'Bearer '+BOOT}};const s=await (await fetch('/state',h)).json();const m=await (await fetch('/metrics')).json();const q=await (await fetch('/events?limit=12',h)).json();document.getElementById('events').textContent=s.events||0;document.getElementById('tasks').textContent=(s.open||[]).length+' open';document.getElementById('facts').textContent=m.events||0;document.getElementById('chain').textContent=m.slo?.audit_chain?.pass?'OK':'BROKEN';document.getElementById('recent').innerHTML=(q.rows||[]).map(r=>'<div class="row"><span class="pill">'+r.kind+'</span><span style="flex:1">'+(r.payload?.summary||r.payload?.title||'').slice(0,120)+'</span><span class="muted">'+r.actor+' · '+r.ts+'</span></div>').join('');document.getElementById('ts').textContent=new Date().toLocaleString()}catch(e){document.getElementById('ts').textContent='error: '+e.message}}load();setInterval(load,15000)</script></body></html>`;
+<script>const BOOT='${boot}';const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));async function load(){try{const h={headers:{authorization:'Bearer '+BOOT}};const s=await (await fetch('/state',h)).json();const m=await (await fetch('/metrics')).json();const q=await (await fetch('/events?limit=12',h)).json();document.getElementById('events').textContent=s.events||0;document.getElementById('tasks').textContent=(s.open||[]).length+' open';document.getElementById('facts').textContent=m.events||0;document.getElementById('chain').textContent=m.slo?.audit_chain?.pass?'OK':'BROKEN';document.getElementById('recent').innerHTML=(q.rows||[]).map(r=>'<div class="row"><span class="pill">'+esc(r.kind)+'</span><span style="flex:1">'+esc((r.payload?.summary||r.payload?.title||'').slice(0,120))+'</span><span class="muted">'+esc(r.actor)+' · '+esc(r.ts)+'</span></div>').join('');document.getElementById('ts').textContent=new Date().toLocaleString()}catch(e){document.getElementById('ts').textContent='error: '+e.message}}load();setInterval(load,15000)</script></body></html>`;
   }
 }

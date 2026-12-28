@@ -59,3 +59,16 @@ test('T2 legacy anon actor cannot write', () => {
   assert.match(r.error, /unknown-actor/);
   cleanup();
 });
+
+test('E1 per-tenant rate limit budget', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-rate-'));
+  const p = loadPolicy(policyPath);
+  p.slo = { ...p.slo, rateLimitPerMin: 2 };
+  const k = new Kernel(path.join(dir, 'ledger.db'), p, { home: dir });
+  assert.equal(k.rateAllows('default'), true);
+  assert.equal(k.rateAllows('default'), true);
+  assert.equal(k.rateAllows('default'), false);
+  assert.equal(k.metrics.rate_limited, 1);
+  assert.equal(k.rateAllows('enterprise'), true);
+  k.db.close(); fs.rmSync(dir, { recursive: true, force: true });
+});

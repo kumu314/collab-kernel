@@ -139,7 +139,8 @@
     "p95_query_ms": 10,
     "p95_gate_ms": 1,
     "audit_chain": "100% contiguous",
-    "soak_minutes": 1440
+    "soak_minutes": 1440,
+    "rateLimitPerMin": 600
   },
   "license": "MIT",
   "dependencies": []
