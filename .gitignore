@@ -1,0 +1,20 @@
+# local state & secrets
+data/
+keys/
+node_modules/
+*.log
+*.db
+*.db-shm
+*.db-wal
+*.gz
+
+# generated local files
+ci-gate.json
+maintenance.last.json
+slo-history.jsonl
+active-skills.txt
+serve.log
+
+# OS
+.DS_Store
+Thumbs.db

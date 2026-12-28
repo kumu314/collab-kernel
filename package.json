@@ -1,0 +1,17 @@
+{
+  "name": "collab-kernel",
+  "version": "2.0.0",
+  "description": "Single-kernel local collaboration ledger: append-only events, facts, lazy skill index, HTTP + MCP APIs.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=26.0.0" },
+  "bin": { "collab-kernel": "./cli.mjs" },
+  "scripts": {
+    "test": "node --test tests/",
+    "selftest": "node --test tests/",
+    "serve": "node cli.mjs serve --port 4321",
+    "mcp": "node mcp.mjs"
+  },
+  "dependencies": {}
+}
