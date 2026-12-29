@@ -8,4 +8,4 @@ ENV COLLAB_HOME=/app COLLAB_ACTOR=agent COLLAB_TENANT=default
 VOLUME ["/app/data", "/app/keys"]
 EXPOSE 4321
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD node -e "fetch('http://127.0.0.1:4321/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-CMD ["node", "cli.mjs", "serve", "--port", "4321", "--watch-legacy", "off"]
+CMD ["node", "cli.mjs", "serve", "--port", "4321", "--host", "0.0.0.0", "--watch-legacy", "off"]

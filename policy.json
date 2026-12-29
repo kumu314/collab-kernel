@@ -1,7 +1,16 @@
 {
   "version": "2.0.0",
   "name": "collab-kernel",
-  "description": "Single declarative policy for the local collaboration ledger: tenancy, authorization, audit, skills and SLO.",
+  "auth": {
+    "jwt": {
+      "enabled": false,
+      "issuer": "",
+      "audience": "",
+      "algorithms": ["RS256", "ES256"],
+      "jwks": [],
+      "defaultTenant": "default"
+    }
+  },
   "tenants": [
     "default",
     "enterprise"

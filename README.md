@@ -31,14 +31,18 @@ node cli.mjs context "黑 板 登 记" --k 3
 node cli.mjs serve --port 4321
 ```
 
-## As-built（2026-12-28 最终实测）
+## As-built（2026-12-29 最终实测）
 
-- 账本：`data/ledger.db` = **7,915 events / 3,766 facts / 405 tasks_current / 325 skill_index**（60 active + 265 lazy archived；含 485 文件/489 chunks 的 `doc.import` 文档层）；`check` 链/视图/完整性全过；**60/60** 测试。
-- 入口：CLI `cli.mjs`（含 `export`/`rotate-key`/`register`）、MCP `mcp.mjs`（28 工具）、HTTP `:4321`（`/healthz` `/metrics` `/state` `/events` `/tasks` `/mcp` `/`，带 nosniff/X-Frame-Options/CSP/限流）；ZCode / Codex / WorkBuddy 的 `blackboard` MCP 均指向本目录。
-- 鉴权：`gate()` 默认拒绝未知 actor；`roles.actorRoles` 映射真实 agent（zcode/codex/workbuddy/…）；dashboard 只读；`rotateActorKey` + `rotate-key` 支持 1–9 代旧 key 验旧事件。
+- 账本：`data/ledger.db` = **7,915 events / 3,766 facts / 405 tasks_current / 325 skill_index**（60 active + 265 lazy archived；含 485 文件/489 chunks 的 `doc.import` 文档层）；`check` 链/视图/完整性全过；**63/63** 测试。
+- 入口：CLI `cli.mjs`（含 `export`/`rotate-key`/`register`/`blob-*`）、MCP `mcp.mjs`（28 工具）、HTTP `:4321`（`/healthz` `/metrics` `/state` `/events` `/tasks` `/blobs` `/mcp` `/`，带 nosniff/X-Frame-Options/CSP/限流）；ZCode / Codex / WorkBuddy 的 `blackboard` MCP 均指向本目录。
+- 鉴权：`gate()` 默认拒绝未知 actor；`roles.actorRoles` 映射真实 agent；dashboard 只读；`rotateActorKey` + `rotate-key` 支持 1–9 代旧 key 验旧事件；**E3-01 OIDC/JWT**（RS256/ES256，JWKS 来自 `policy.auth.jwt`，默认 disabled）。
+- 存储后端：默认 SQLite；**E2-03 Postgres 可选后端**（`COLLAB_BACKEND=postgres COLLAB_PG_URL=postgres://...`；零依赖 wire 客户端 `pgwire.mjs` + worker 同步桥 `pgstore.mjs`/`pgworker.mjs`；`scripts/pg-smoke.mjs` 对真实 PG 16 通过）。
+- 产物存储：**E2-04 content-addressed blob store**（`blobs.mjs`，`data/../blobs/<sha>`，`blobPut/blobGet`、CLI `blob-put/get/stats`、HTTP `/blobs`）。
+- 备份/恢复：每日 gzip 备份（保留最新 2 份，`ledger-YYYYMMDD.db.gz`）；**E2-05 restore drill** `scripts/restore-drill.mjs`（解压→check→链校验→对比 live head，实测 ok / lag 0）。
 - 技能端点：4 端（agentskills / zcode-data/skills / trae-data/skills / WorkBuddy .workbuddy/skills）为 NTFS junction → `D:/AgentHub/sharedskills/skills`。
 - 运行：`HKCU Run\CollabKernelServe`；计划任务 `Collab-Kernel-Maintenance` 每日 09:05（生态更新 + reconcile + check + gzip backup + SLO 记录）。
-- 空间（最终）：活跃 19 根 32,284,747 B（30.79 MiB）+ `_cold` 22.53 MiB = 53.32 MiB = 基线 8.41%（-91.59%）；`_cold` 仅剩 `skills-archive`(18.26) + `ledger-20261228.db.gz`(4.26)。
-- 企业化起点：`openapi.json`、`scripts/export-audit.mjs`（审计导出+manifest）、`Dockerfile`/`docker-compose.yml`（本机 Docker daemon 未启动，未本地构建）、`scripts/maintenance.mjs` 每日 SLO 记录 `slo-history.jsonl`。
-- 仓库：`https://github.com/kumu314/collab-kernel`（private，main；GitHub Actions `ci` 已通过：Node 24 + `node --test tests/*.test.mjs`）。
-- 已知边界：旧系统文件级回滚已删（仅内核 gz 备份可恢复）；7 天 SLO 从 2026-12-28 起记录（day 1）；远程 CI 已通过；企业 E1–E4 其余项（OIDC/KMS/Postgres/HA/OTel/计费）见 `design/enterprise-readiness.md`。
+- 空间（最终）：活跃 19 根 ~30.9 MiB + `_cold` ~22.5 MiB ≈ 53.5 MiB = 基线 ~8.4%（-91.6%）。
+- 容器：`Dockerfile` + `docker-compose.yml`（含可选 `pg` profile）；**E2-06 已实测**：`docker build` 成功、容器内 63/63 测试通过、容器 `/healthz` 200、dashboard token 只读（`--host 0.0.0.0` 修复）。
+- 企业化起点：`openapi.json`、`scripts/export-audit.mjs`（审计导出+manifest）、`scripts/maintenance.mjs` 每日 SLO 记录 `slo-history.jsonl`。
+- 仓库：`https://github.com/kumu314/collab-kernel`（private，main；GitHub Actions `ci` 已通过）。
+- 已知边界：旧系统文件级回滚已删（仅内核 gz 备份可恢复）；7 天 SLO 从 2026-12-28 起记录；企业 E3/E4 其余项（OIDC IdP 接入、worker 沙箱、模型网关、控制面、计费合规）见 `design/enterprise-readiness.md` 与 `TASKS-20261228-ENTERPRISE.md`。

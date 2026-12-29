@@ -37,7 +37,7 @@ Commands:
   init
   append --kind K --project P --task T --summary "..." [--target X] [--payload JSON]
   register --task T [--project P] [--title ...] [--status done] [--progress 100] --evidence E [--why "..."] [--summary "..."]
-  state | check | rebuild | metrics | export [--out FILE]
+  state | check | rebuild | metrics | export [--out FILE] | blob-put <file> | blob-get <sha> <out> | blob-stats
   query [--limit N] [--kind K] [--project P] [--task T] [--since N]
   timeline [--limit N]
   tasks [--status S] | task <ref>
@@ -46,7 +46,7 @@ Commands:
   reconcile | skills | context "query" [--k N] | skill-load <name> | fanout
   enroll <actor> | rotate-key <actor> | token [--actor A] [--tenant T]
   backup <dest> | restore <src>
-  serve [--port 4321] | mcp
+  serve [--port 4321] [--host 127.0.0.1] | mcp
 `);
   process.exit(0);
 }
@@ -93,6 +93,21 @@ switch (cmd) {
     respond({ ok: true, exported: rows.length, out, head: k.head(), chain: k.verifyChain().ok });
     break;
   }
+  case 'blob-put': {
+    const f = argv[1];
+    if (!f || !fs.existsSync(f)) { respond({ ok: false, error: 'file-not-found', file: f }, 1); break; }
+    respond(k.blobPut(fs.readFileSync(f), { name: path.basename(f), tenant }));
+    break;
+  }
+  case 'blob-get': {
+    const sha = argv[1]; const outFile = argv[2] || null;
+    const r = k.blobGet(sha);
+    if (!r.ok) { respond(r, 1); break; }
+    if (outFile) fs.writeFileSync(outFile, r.buffer);
+    respond({ ok: true, sha256: r.sha256, bytes: r.bytes, out: outFile });
+    break;
+  }
+  case 'blob-stats': respond(k.blobStats()); break;
   case 'metrics': respond({ ok: true, counters: k.metrics, chain: k.verifyChain(), slo: k.sloStatus(), state: k.state(tenant) }); break;
   case 'query': {
     const r = k.query({ tenant, limit: Number(getOpt('limit', 20)), kind: getOpt('kind', null), project: getOpt('project', null), task: getOpt('task', null), category: getOpt('category', null), since: Number(getOpt('since', 0)), token });
@@ -159,7 +174,7 @@ switch (cmd) {
   }
   case 'serve': {
     const port = Number(getOpt('port', 4321));
-    const srv = await k.serve(port);
+    const srv = await k.serve(port, { host: getOpt('host', '127.0.0.1') });
     if (getOpt('watch-legacy', 'on') !== 'off') {
       const b4 = 'D:/AgentHub/temp/usn-monitor/board4-final/events.jsonl';
       const b2 = 'D:/AgentHub/blackboard/.octoboard/board.db';

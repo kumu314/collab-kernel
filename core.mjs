@@ -1,12 +1,14 @@
 // collab-kernel core - single append-only event ledger + derived views.
 // Zero third-party dependencies (Node 26 node:sqlite, node:crypto, node:http).
 import { DatabaseSync } from 'node:sqlite';
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual, createPublicKey, verify as verifySig } from 'node:crypto';
 import { brotliCompressSync, brotliDecompressSync, constants as zc } from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { callTool, TOOL_DEFS } from './tools.mjs';
+import { openPgStore } from './pgstore.mjs';
+import { BlobStore } from './blobs.mjs';
 
 export const GENESIS = '0'.repeat(64);
 const canon = (x) => JSON.stringify(x);
@@ -35,9 +37,18 @@ export class Kernel {
     this.home = opts.home || path.dirname(dbPath);
     this.keysDir = path.join(this.home, 'keys');
     fs.mkdirSync(this.keysDir, { recursive: true });
+    this.blobs = new BlobStore(process.env.COLLAB_BLOB_DIR || path.join(this.home, 'blobs'));
     this.dbPath = dbPath;
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-    this.db = new DatabaseSync(dbPath);
+    this.backend = String(opts.backend || process.env.COLLAB_BACKEND || 'sqlite').toLowerCase();
+    if (this.backend === 'postgres' || this.backend === 'pg') {
+      // E2-03: opt-in Postgres backend (COLLAB_BACKEND=postgres + COLLAB_PG_URL). Default stays SQLite.
+      this.backend = 'postgres';
+      this.db = openPgStore(opts.pgUrl || process.env.COLLAB_PG_URL);
+    } else {
+      this.backend = 'sqlite';
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+      this.db = new DatabaseSync(dbPath);
+    }
     try { this.db.exec('PRAGMA busy_timeout = 15000'); } catch {}
     const schema = `
       PRAGMA journal_mode = WAL;
@@ -288,6 +299,7 @@ export class Kernel {
 
   verifyToken(token, expectedTenant) {
     if (typeof token !== 'string' || !token.includes('.')) return { ok: false, reason: 'malformed' };
+    if (token.split('.').length === 3) return this.verifyJwt(token, expectedTenant);
     const [body, sig] = token.split('.');
     const want = createHmac('sha256', this.signingKey).update(body).digest('base64url');
     const a = Buffer.from(sig || ''), b = Buffer.from(want);
@@ -298,6 +310,52 @@ export class Kernel {
     if (!this.policy.tenants.includes(p.t)) { this.metrics.auth_denied++; return { ok: false, reason: 'unknown-tenant' }; }
     this.metrics.auth_ok++;
     return { ok: true, tenant: p.t, actor: p.a };
+  }
+
+  // E3-01: OIDC-style JWT bearer verification (RS256/ES256 via JWKS from policy.auth.jwt.jwks).
+  verifyJwt(token, expectedTenant) {
+    const cfg = this.policy.auth?.jwt || {};
+    const deny = (reason) => { this.metrics.auth_denied++; return { ok: false, reason }; };
+    if (!cfg.enabled) return deny('jwt-disabled');
+    const parts = String(token).split('.');
+    if (parts.length !== 3) return deny('malformed');
+    let header, payload;
+    try {
+      header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+      payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    } catch { return deny('bad-payload'); }
+    const alg = header.alg;
+    if (!(cfg.algorithms || ['RS256', 'ES256']).includes(alg)) return deny('alg-not-allowed');
+    const jwks = Array.isArray(cfg.jwks) ? cfg.jwks : [];
+    const jwk = jwks.find((k) => (header.kid ? k.kid === header.kid : true));
+    if (!jwk) return deny('unknown-kid');
+    let pub;
+    try { pub = createPublicKey({ key: jwk, format: 'jwk' }); } catch { return deny('bad-jwk'); }
+    const data = Buffer.from(parts[0] + '.' + parts[1]);
+    const sig = Buffer.from(parts[2], 'base64url');
+    const hash = alg.endsWith('384') ? 'sha384' : alg.endsWith('512') ? 'sha512' : 'sha256';
+    let ok = false;
+    try {
+      if (alg.startsWith('RS')) ok = verifySig(hash, data, pub, sig);
+      else if (alg.startsWith('ES')) ok = verifySig(hash, data, { key: pub, dsaEncoding: 'ieee-p1363' }, sig);
+      else return deny('alg-not-allowed');
+    } catch { ok = false; }
+    if (!ok) return deny('bad-signature');
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.exp !== undefined && Number(payload.exp) < now) return deny('expired');
+    if (payload.nbf !== undefined && Number(payload.nbf) > now) return deny('not-before');
+    if (cfg.issuer && payload.iss !== cfg.issuer) return deny('bad-issuer');
+    if (cfg.audience) {
+      const aud = payload.aud;
+      const okAud = Array.isArray(aud) ? aud.includes(cfg.audience) : aud === cfg.audience;
+      if (!okAud) return deny('bad-audience');
+    }
+    const tenant = payload.t || payload.tenant || cfg.defaultTenant || expectedTenant;
+    if (expectedTenant && tenant !== expectedTenant) return deny('tenant-mismatch');
+    if (!this.policy.tenants.includes(tenant)) return deny('unknown-tenant');
+    const actor = payload.a || payload.actor || payload.sub || payload.email || 'jwt';
+    this.metrics.auth_ok++;
+    return { ok: true, tenant, actor, via: 'jwt' };
   }
 
   gate({ tenant = 'default', actor = 'anonymous', kind = 'note', payloadBytes = 0, operation = 'append', token = null }) {
@@ -762,6 +820,7 @@ export class Kernel {
 
   // ---- backup / restore / export ----
   backup(dest) {
+    if (this.backend === 'postgres') return { ok: false, error: 'backup-not-supported-on-postgres-use-pg_dump', backend: this.backend };
     const abs = path.resolve(dest);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     try { fs.rmSync(abs, { force: true }); } catch {}
@@ -805,6 +864,11 @@ export class Kernel {
       p95_gate_ms: { target: s.p95_gate_ms, observed: this.lastGateMs ?? 0, pass: (this.lastGateMs ?? 0) <= s.p95_gate_ms },
     };
   }
+
+  // E2-04 blob store (content-addressed local artifacts)
+  blobPut(input, meta) { return this.blobs.put(input, meta); }
+  blobGet(sha) { return this.blobs.get(sha); }
+  blobStats() { return this.blobs.stats(); }
 
   exportAll() {
     const rows = this.db.prepare('SELECT seq,id,tenant_id,actor,kind,payload,ts,session_id,prev_hash,hash,actor_sig,source,source_seq,source_hash FROM events ORDER BY seq').all();
@@ -851,6 +915,24 @@ export class Kernel {
               if (!k.rateAllows(tenant)) return send(res, 429, { ok: false, error: 'rate-limited' });
               return send(res, 201, k.append({ ...a, tenant, token }));
             }
+            if (url.pathname === '/blobs' && req.method === 'POST') {
+              const a = JSON.parse(body || '{}');
+              const tenant = a.tenant || 'default';
+              if (!k.rateAllows(tenant)) return send(res, 429, { ok: false, error: 'rate-limited' });
+              const buf = Buffer.from(a.base64 || '', 'base64');
+              const g = k.gate({ tenant, operation: 'append', kind: 'file', payloadBytes: buf.length, token });
+              if (!g.allowed) return send(res, 401, { ok: false, error: g.reasons.join(',') });
+              return send(res, 201, k.blobPut(buf, { name: a.name, tenant }));
+            }
+            if (url.pathname.startsWith('/blobs/') && req.method === 'GET') {
+              const tenant = url.searchParams.get('tenant') || 'default';
+              if (!k.rateAllows(tenant)) return send(res, 429, { ok: false, error: 'rate-limited' });
+              const g = k.gate({ tenant, operation: 'query', token });
+              if (!g.allowed) return send(res, 401, { ok: false, error: g.reasons.join(',') });
+              const r = k.blobGet(url.pathname.slice('/blobs/'.length));
+              if (!r.ok) return send(res, 404, { ok: false, error: r.error });
+              return send(res, 200, { ok: true, sha256: r.sha256, bytes: r.bytes, base64: r.buffer.toString('base64') });
+            }
             if (url.pathname === '/mcp' && req.method === 'POST') {
               const rpc = JSON.parse(body || '{}');
               const args = rpc.params?.arguments || {}; const tool = rpc.params?.name;
@@ -870,7 +952,7 @@ export class Kernel {
           } catch (e) { k.metrics.errors++; return send(res, 400, { ok: false, error: e.message }); }
         });
       });
-      srv.listen(port, '127.0.0.1', () => resolve(srv));
+      srv.listen(port, opts.host || '127.0.0.1', () => resolve(srv));
     });
   }
 

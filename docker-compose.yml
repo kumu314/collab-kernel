@@ -10,4 +10,20 @@ services:
       COLLAB_HOME: /app
       COLLAB_ACTOR: agent
       COLLAB_TENANT: default
+      # opt-in Postgres backend (E2-03):
+      # COLLAB_BACKEND: postgres
+      # COLLAB_PG_URL: postgres://postgres@postgres:5432/collab
+    restart: unless-stopped
+
+  # optional Postgres for the E2-03 backend: docker compose --profile pg up -d
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["pg"]
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: collab
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
     restart: unless-stopped

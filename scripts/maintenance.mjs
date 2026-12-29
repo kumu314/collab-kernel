@@ -45,11 +45,12 @@ const out = {
   backup: { dest: gzDest, bytes: gzBuf.length, rawBytes: bak.bytes, sha256: createHash('sha256').update(gzBuf).digest('hex') }
 };
 fs.writeFileSync(path.join(home, 'maintenance.last.json'), JSON.stringify(out, null, 2));
-// prune backup files older than 14 days (gz + legacy raw)
-for (const f of fs.readdirSync(backupDir).filter(f => /^ledger-\d{8}\.db(\.gz)?$/.test(f))) {
-  const p = path.join(backupDir, f); const age = Date.now() - fs.statSync(p).mtimeMs;
-  if (age > 14 * 86400 * 1000) { try { fs.renameSync(p, path.join(backupDir, f + '.old')); } catch {} }
-}
+// retention: keep the newest KEEP_BACKUPS gz files (default 2); older generated backups are removed
+// (they are reproducible from the ledger; keeps the cold footprint inside the 63.4 MiB budget).
+const keep = Number(process.env.COLLAB_KEEP_BACKUPS || 2);
+const baks = fs.readdirSync(backupDir).filter(f => /^ledger-\d{8}\.db\.gz$/.test(f)).sort().reverse();
+for (const f of baks.slice(keep)) { try { fs.unlinkSync(path.join(backupDir, f)); } catch {} }
+for (const f of fs.readdirSync(backupDir).filter(f => /^ledger-\d{8}\.db$/.test(f))) { try { fs.unlinkSync(path.join(backupDir, f)); } catch {} }
 k.db.close();
 console.log(JSON.stringify(out, null, 2));
 process.exit(chk.ok ? 0 : 1);

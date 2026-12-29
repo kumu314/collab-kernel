@@ -1,12 +1,15 @@
 # local state & secrets
 data/
 keys/
+blobs/
+pgdata/
 node_modules/
 *.log
 *.db
 *.db-shm
 *.db-wal
 *.gz
+restore-drill.last.json
 
 # generated local files
 ci-gate.json
