@@ -1,6 +1,6 @@
 FROM node:24-alpine
 WORKDIR /app
-COPY package.json policy.json core.mjs cli.mjs mcp.mjs tools.mjs ./
+COPY package.json policy.json core.mjs cli.mjs mcp.mjs tools.mjs pgwire.mjs pgstore.mjs pgworker.mjs blobs.mjs ./
 COPY scripts ./scripts
 COPY tests ./tests
 RUN node --check core.mjs && node --check cli.mjs && node --check mcp.mjs && node --check tools.mjs
