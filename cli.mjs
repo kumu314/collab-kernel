@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Kernel, loadPolicy } from './core.mjs';
 import { runWorker } from './worker.mjs';
 import { gatewayChat } from './gateway.mjs';
-import { adminSummary } from './control.mjs';
+import { adminSummary, listApprovals, requestApproval, decideApproval, billingReport } from './control.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const home = path.resolve(process.env.COLLAB_HOME || here);
@@ -53,6 +53,9 @@ Commands:
   worker [--once] [--allow REGEX,...] [--timeout MS] [--max N]
   gw-chat --model M --prompt "..." [--max-tokens N]
   admin-summary [--tenant T]
+  approvals [--tenant T] | approval-request --action A [--detail D] | approval-decide <id> --decision approved|rejected [--approver kumu] [--note N]
+  billing-report [--tenant T]
+  redact <seq> --reason "..."
 `);
   process.exit(0);
 }
@@ -211,6 +214,11 @@ switch (cmd) {
     respond(r, r.ok ? 0 : 1); break;
   }
   case 'admin-summary': respond(adminSummary(k, { tenant: getOpt('tenant', tenant) })); break;
+  case 'approvals': respond(listApprovals(k, { tenant: getOpt('tenant', tenant) })); break;
+  case 'approval-request': respond(requestApproval(k, { tenant, actor, action: getOpt('action', ''), detail: getOpt('detail', '') }), 0); break;
+  case 'approval-decide': respond(decideApproval(k, { tenant, approver: getOpt('approver', 'kumu'), id: argv[1] || getOpt('id', ''), decision: getOpt('decision', ''), note: getOpt('note', '') })); break;
+  case 'billing-report': respond(billingReport(k, { tenant: getOpt('tenant', tenant) })); break;
+  case 'redact': respond(k.append({ tenant, actor, kind: 'redaction', payload: { target_seq: Number(argv[1] || getOpt('seq', 0)), reason: getOpt('reason', '') }, token })); break;
   default:
     respond({ ok: false, error: 'unknown-command: ' + cmd }, 1);
 }
