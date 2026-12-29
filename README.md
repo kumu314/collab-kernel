@@ -2,6 +2,8 @@
 
 本机协作账本的单内核实现：**一个 append-only 事件账本 + 可重建视图 + 一个策略闸门 + 一个入口**。
 
+> 设计、审计、基准、执行与排期文档见 [`docs/`](docs/README.md)；日常用法见 [`docs/DAILY-USE-CARD.md`](docs/DAILY-USE-CARD.md)。
+
 - 数据：`data/ledger.db`（SQLite WAL，唯一真相源；事件哈希链 + actor HMAC）
 - 策略：`policy.json`（租户/角色/kind/预算/SLO/技能根/扇出端点）
 - CLI：`node cli.mjs <command>`（append/register/state/check/query/import-legacy/skills/serve/mcp/backup）
