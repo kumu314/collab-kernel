@@ -6,7 +6,10 @@
       "enabled": false,
       "issuer": "",
       "audience": "",
-      "algorithms": ["RS256", "ES256"],
+      "algorithms": [
+        "RS256",
+        "ES256"
+      ],
       "jwks": [],
       "defaultTenant": "default"
     }
@@ -48,7 +51,8 @@
     "session-stop",
     "message-read",
     "risk.resolve",
-    "doc.import"
+    "doc.import",
+    "usage"
   ],
   "roles": {
     "admin": [
@@ -101,7 +105,9 @@
       "crashwriter": "agent",
       "soak": "agent",
       "docs-import": "agent",
-      "dashboard": "reader"
+      "dashboard": "reader",
+      "worker": "agent",
+      "gateway": "agent"
     }
   },
   "skillRoot": "D:/AgentHub/sharedskills/skills",
@@ -149,7 +155,10 @@
     "p95_gate_ms": 1,
     "audit_chain": "100% contiguous",
     "soak_minutes": 1440,
-    "rateLimitPerMin": 600
+    "rateLimitPerMin": 600,
+    "quota": {
+      "monthlyTokensPerTenant": 5000000
+    }
   },
   "license": "MIT",
   "dependencies": []

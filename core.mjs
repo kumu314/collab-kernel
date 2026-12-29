@@ -646,8 +646,8 @@ export class Kernel {
     return this._appendTaskEvent('task.claimed', task, { title, conflict: cur?.holder && cur.holder !== actor ? cur.holder : null }, { actor, tenant, token });
   }
 
-  taskDefine({ key, title = '', description = '', project = '', stream = '', impact = '', riskLevel = '', acceptance = null, actor = 'agent', tenant = 'default', token = null }) {
-    return this._appendTaskEvent('task.created', key, { title, description, project, stream, impact, riskLevel, acceptance }, { actor, tenant, token });
+  taskDefine({ key, title = '', description = '', project = '', stream = '', impact = '', riskLevel = '', acceptance = null, cmd = null, cwd = null, actor = 'agent', tenant = 'default', token = null }) {
+    return this._appendTaskEvent('task.created', key, { title, description, project, stream, impact, riskLevel, acceptance, cmd, cwd }, { actor, tenant, token });
   }
 
   progress({ task, percent, actor = 'agent', tenant = 'default', token = null }) {
@@ -885,7 +885,7 @@ export class Kernel {
         const url = new URL(req.url, 'http://127.0.0.1');
         let body = '';
         req.on('data', (c) => { body += c; });
-        req.on('end', () => {
+        req.on('end', async () => {
           try {
             if (url.pathname === '/healthz') return send(res, 200, { ok: true, service: 'collab-kernel', version: k.policy.version });
             if (url.pathname === '/' || url.pathname === '/dashboard') return send(res, 200, k.dashboardHtml());
@@ -932,6 +932,16 @@ export class Kernel {
               const r = k.blobGet(url.pathname.slice('/blobs/'.length));
               if (!r.ok) return send(res, 404, { ok: false, error: r.error });
               return send(res, 200, { ok: true, sha256: r.sha256, bytes: r.bytes, base64: r.buffer.toString('base64') });
+            }
+            if (url.pathname === '/gateway/chat' && req.method === 'POST') {
+              const a = JSON.parse(body || '{}');
+              const tenant = a.tenant || 'default';
+              if (!k.rateAllows(tenant)) return send(res, 429, { ok: false, error: 'rate-limited' });
+              const g = k.gate({ tenant, operation: 'append', kind: 'usage', token });
+              if (!g.allowed) return send(res, 401, { ok: false, error: g.reasons.join(',') });
+              const { gatewayChat } = await import('./gateway.mjs');
+              const r = await gatewayChat({ home: k.home, tenant, actor: g.actor, model: a.model, messages: a.messages, maxTokens: a.max_tokens });
+              return send(res, r.ok ? 200 : 502, r);
             }
             if (url.pathname === '/mcp' && req.method === 'POST') {
               const rpc = JSON.parse(body || '{}');

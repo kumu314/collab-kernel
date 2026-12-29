@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Kernel, loadPolicy } from './core.mjs';
+import { runWorker } from './worker.mjs';
+import { gatewayChat } from './gateway.mjs';
+import { adminSummary } from './control.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const home = path.resolve(process.env.COLLAB_HOME || here);
@@ -47,6 +50,9 @@ Commands:
   enroll <actor> | rotate-key <actor> | token [--actor A] [--tenant T]
   backup <dest> | restore <src>
   serve [--port 4321] [--host 127.0.0.1] | mcp
+  worker [--once] [--allow REGEX,...] [--timeout MS] [--max N]
+  gw-chat --model M --prompt "..." [--max-tokens N]
+  admin-summary [--tenant T]
 `);
   process.exit(0);
 }
@@ -195,6 +201,16 @@ switch (cmd) {
     mod.startMcp({ home, policyPath, dbPath });
     break;
   }
+  case 'worker': {
+    const allow = getOpt('allow', null);
+    const r = runWorker({ home, actor: getOpt('worker-actor', actor), allow: allow ? allow.split(',').map((s) => new RegExp(s.trim())) : null, timeoutMs: Number(getOpt('timeout', 60000)), maxTasks: Number(getOpt('max', 10)), once: argv.includes('--once') || getOpt('once', '') === 'true' });
+    respond(r, r.ok ? 0 : 1); break;
+  }
+  case 'gw-chat': {
+    const r = await gatewayChat({ home, tenant, actor: getOpt('gw-actor', actor), model: getOpt('model', ''), messages: [{ role: 'user', content: getOpt('prompt', '') }], maxTokens: Number(getOpt('max-tokens', 256)) });
+    respond(r, r.ok ? 0 : 1); break;
+  }
+  case 'admin-summary': respond(adminSummary(k, { tenant: getOpt('tenant', tenant) })); break;
   default:
     respond({ ok: false, error: 'unknown-command: ' + cmd }, 1);
 }
