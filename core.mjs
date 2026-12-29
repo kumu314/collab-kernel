@@ -9,6 +9,7 @@ import http from 'node:http';
 import { callTool, TOOL_DEFS } from './tools.mjs';
 import { openPgStore } from './pgstore.mjs';
 import { BlobStore } from './blobs.mjs';
+import { wireControlRoutes } from './control-web.mjs';
 
 export const GENESIS = '0'.repeat(64);
 const canon = (x) => JSON.stringify(x);
@@ -887,9 +888,13 @@ export class Kernel {
         req.on('data', (c) => { body += c; });
         req.on('end', async () => {
           try {
+            req._body = body;
+            const tenant = url.searchParams.get('tenant') || 'default';
+            const token = authOf(req);
+            const control = wireControlRoutes(k, url, req, res, send, token, tenant, (t) => k.rateAllows(t));
+            if (control !== null) return control;
             if (url.pathname === '/healthz') return send(res, 200, { ok: true, service: 'collab-kernel', version: k.policy.version });
             if (url.pathname === '/' || url.pathname === '/dashboard') return send(res, 200, k.dashboardHtml());
-            const token = authOf(req);
             if (url.pathname === '/metrics') return send(res, 200, { counters: k.metrics, slo: k.sloStatus(), events: k.head().seq });
             if (url.pathname === '/state') {
               const tenant = url.searchParams.get('tenant') || 'default';
