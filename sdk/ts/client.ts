@@ -16,9 +16,17 @@ export class CollabKernel {
     return r.json();
   }
   healthz() { return this.req('GET', '/healthz', undefined, false); }
-  state(tenant = 'default') { return this.req('GET', `/state?tenant=${tenant}`); }
-  tasks(tenant = 'default', status?: string) { return this.req('GET', `/tasks?tenant=${tenant}${status ? `&status=${status}` : ''}`); }
-  query(tenant = 'default', limit = 20, kind?: string) { return this.req('GET', `/events?tenant=${tenant}&limit=${limit}${kind ? `&kind=${kind}` : ''}`); }
+  state(tenant = 'default') { return this.req('GET', '/state?' + new URLSearchParams({ tenant })); }
+  tasks(tenant = 'default', status?: string) {
+    const q = new URLSearchParams({ tenant });
+    if (status) q.set('status', status);
+    return this.req('GET', '/tasks?' + q);
+  }
+  query(tenant = 'default', limit = 20, kind?: string) {
+    const q = new URLSearchParams({ tenant, limit: String(limit) });
+    if (kind) q.set('kind', kind);
+    return this.req('GET', '/events?' + q);
+  }
   append(kind: string, payload: unknown, tenant = 'default') { return this.req('POST', '/events', { kind, payload, tenant }); }
   gatewayChat(model: string, messages: unknown[], maxTokens = 256) { return this.req('POST', '/gateway/chat', { model, messages, max_tokens: maxTokens }); }
 }

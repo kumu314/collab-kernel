@@ -5,7 +5,7 @@ for the local kernel), no credentials in URL, no redirects (http.client does not
 """
 import http.client
 import json
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 
 class CollabKernel:
@@ -37,7 +37,7 @@ class CollabKernel:
         conn_cls = http.client.HTTPSConnection if self.base.scheme == "https" else http.client.HTTPConnection
         conn = conn_cls(self.base.hostname, self.base.port or (443 if self.base.scheme == "https" else 80), timeout=self.timeout)
         try:
-            conn.request(method, path, body=data, headers=headers)
+            conn.request(method, self.base.path.rstrip('/') + path, body=data, headers=headers)
             resp = conn.getresponse()
             raw = resp.read().decode("utf-8")
             try:
@@ -51,15 +51,19 @@ class CollabKernel:
         return self._req("GET", "/healthz", auth=False)
 
     def state(self, tenant="default"):
-        return self._req("GET", "/state?tenant=" + tenant)
+        return self._req("GET", "/state?" + urlencode({"tenant": tenant}))
 
     def tasks(self, tenant="default", status=None):
-        q = "/tasks?tenant=" + tenant + (("&status=" + status) if status else "")
-        return self._req("GET", q)
+        params = {"tenant": tenant}
+        if status:
+            params["status"] = status
+        return self._req("GET", "/tasks?" + urlencode(params))
 
     def query(self, tenant="default", limit=20, kind=None):
-        q = "/events?tenant=%s&limit=%d" % (tenant, limit) + (("&kind=" + kind) if kind else "")
-        return self._req("GET", q)
+        params = {"tenant": tenant, "limit": limit}
+        if kind:
+            params["kind"] = kind
+        return self._req("GET", "/events?" + urlencode(params))
 
     def append(self, kind, payload, tenant="default"):
         return self._req("POST", "/events", {"kind": kind, "payload": payload, "tenant": tenant})
